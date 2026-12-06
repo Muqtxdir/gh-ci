@@ -1,0 +1,90 @@
+name: build zarya's debian packages
+
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: folder holding debian/
+        type: string
+        required: true
+      suite:
+        description: suite to build for
+        type: string
+        default: lts
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build:
+    name: ${{ inputs.path }} (${{ inputs.suite }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    container:
+      image: ghcr.io/muqtxdir/gh-ci/deb-ci:${{ inputs.suite }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    env:
+      PACKAGE_PATH: ${{ inputs.path }}
+      SUITE: ${{ inputs.suite }}
+      ARCH: ${{ matrix.arch }}
+
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      # Copy the package, following links, since it may share files with another.
+      # The commit time is the version, so both architectures build the same one.
+      - name: prepare the source
+        id: source
+        run: |
+          mkdir build
+          cp -rL "$PACKAGE_PATH" build/source
+          cd build/source
+
+          time=$(TZ=UTC git -c safe.directory='*' log -1 --format=%cd --date=format-local:%Y%m%d.%H%M)
+          DEBEMAIL=$(dpkg-parsechangelog -S Maintainer) dch \
+            --newversion "$time+$SUITE" --distribution "$SUITE" --force-distribution \
+            "Built from $GITHUB_REPOSITORY@$GITHUB_SHA."
+
+          echo "name=$(dpkg-parsechangelog -S Source)" >> "$GITHUB_OUTPUT"
+
+      - name: install build dependencies
+        run: |
+          apt-get update
+          eatmydata mk-build-deps -ir -t "apt-get -y --no-install-recommends" build/source/debian/control
+
+      # amd64 also builds the source and the Architecture: all packages
+      - name: build
+        working-directory: build/source
+        env:
+          PARTS: ${{ matrix.arch == 'amd64' && '-F' || '-B' }}
+        run: eatmydata dpkg-buildpackage -us -uc "$PARTS"
+
+      - name: collect the upload
+        run: |
+          mkdir out
+          dcmd mv build/*_"$ARCH".changes out/
+
+      # lintian doesn't know zarya's suites
+      - name: lintian
+        continue-on-error: true
+        run: lintian --tag-display-limit 0 --suppress-tags bad-distribution-in-changes-file out/*.changes
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.suite }}-${{ matrix.arch }}-${{ steps.source.outputs.name }}
+          path: out/
+          if-no-files-found: error

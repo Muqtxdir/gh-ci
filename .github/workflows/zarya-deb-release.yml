@@ -1,0 +1,59 @@
+name: release zarya's debian packages
+
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: folder holding debian/
+        type: string
+        required: true
+      suite:
+        description: suite the package was built for
+        type: string
+        default: lts
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: ${{ inputs.path }} (${{ inputs.suite }})
+    runs-on: ubuntu-26.04
+
+    env:
+      PACKAGE_PATH: ${{ inputs.path }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: read the package name
+        id: source
+        run: echo "name=$(head -1 "$PACKAGE_PATH/debian/changelog" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ${{ inputs.suite }}-{amd64,arm64}-${{ steps.source.outputs.name }}
+          merge-multiple: true
+          path: out
+
+      # DEP-14 tag, zarya/<source>/<version>: git refs can't hold ':' or '~'
+      - name: describe the release
+        id: describe
+        env:
+          SOURCE: ${{ steps.source.outputs.name }}
+        run: |
+          version=$(grep '^Version:' out/*_amd64.changes | cut -d' ' -f2)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=zarya/$SOURCE/$(echo "$version" | tr ':~' '%_')" >> "$GITHUB_OUTPUT"
+
+      - name: create the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.describe.outputs.tag }}
+          name: ${{ steps.source.outputs.name }} ${{ steps.describe.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: out/*
+          fail_on_unmatched_files: true
