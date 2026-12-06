@@ -1,0 +1,51 @@
+name: multi-arch manifest
+description: combines multi-arch builds of an image under one tag.
+
+inputs:
+  images:
+    description: images to combine, one per line
+    required: true
+  annotations:
+    description: annotations to add, one per line
+    default: ""
+
+outputs:
+  manifests:
+    description: each combined image with its digest, one per line
+    value: ${{ steps.combine.outputs.manifests }}
+
+runs:
+  using: composite
+  steps:
+    - name: combine multi-arch images
+      id: combine
+      shell: bash
+      env:
+        IMAGES: ${{ inputs.images }}
+        ANNOTATIONS: ${{ inputs.annotations }}
+      run: |
+        annotations=()
+        while read -r annotation; do
+          if [ -n "$annotation" ]; then
+            annotations+=(--annotation "index:$annotation")
+          fi
+        done <<< "$ANNOTATIONS"
+
+        echo "manifests<<EOF" >> "$GITHUB_OUTPUT"
+        echo "| Image | Digest |" >> "$GITHUB_STEP_SUMMARY"
+        echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+
+        while read -r image; do
+          if [ -z "$image" ]; then
+            continue
+          fi
+
+          docker buildx imagetools create --tag "$image" "${annotations[@]}" \
+            "$image-amd64" "$image-arm64"
+
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          echo "$image@$digest" >> "$GITHUB_OUTPUT"
+          echo "| \`$image\` | \`$digest\` |" >> "$GITHUB_STEP_SUMMARY"
+        done <<< "$IMAGES"
+
+        echo "EOF" >> "$GITHUB_OUTPUT"
