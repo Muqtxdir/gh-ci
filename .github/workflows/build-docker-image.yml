@@ -45,6 +45,10 @@ jobs:
           - arch: ${{ !inputs.amd64 && 'amd64' || '' }}
           - arch: ${{ !inputs.arm64 && 'arm64' || '' }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    # a newer run of the same image and arch cancels the older one
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.image }}-${{ matrix.arch }}
+      cancel-in-progress: true
     steps:
       - name: set up buildx
         uses: docker/setup-buildx-action@v4
