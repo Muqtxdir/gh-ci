@@ -1,0 +1,32 @@
+name: build mkosi ci-image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - images/mkosi-ci/**
+      - .github/workflows/mkosi-ci.yml
+      - .github/workflows/build-docker-image.yml
+      - .github/actions/multi-arch-manifest/**
+  schedule:
+    # every Sunday at midnight UTC
+    - cron: "0 0 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    uses: ./.github/workflows/build-docker-image.yml
+    with:
+      context: images/mkosi-ci
+      image: ghcr.io/muqtxdir/gh-ci/mkosi-ci:latest
+      arm64: true
+      push: ${{ github.ref_name == 'main' }}
+    secrets:
+      registry-auth: |
+        - registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}

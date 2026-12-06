@@ -1,0 +1,146 @@
+# reusable workflow to build docker images using docker-bake.hcl
+name: bake docker images
+
+on:
+  workflow_call:
+    inputs:
+      workdir:
+        description: folder holding docker-bake.hcl
+        type: string
+        required: true
+      files:
+        description: bake files in workdir to build together, one per line
+        type: string
+        default: docker-bake.hcl
+      allow:
+        description: resources builds may use, such as security.insecure or network.host, one per line
+        type: string
+        default: ""
+      amd64:
+        description: build for amd64
+        type: boolean
+        default: true
+      arm64:
+        description: build for arm64
+        type: boolean
+        default: false
+      push:
+        description: push the images
+        type: boolean
+        default: false
+    secrets:
+      registry-auth:
+        description: registries to push to, as a list of registry, username and password
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-26.04
+    outputs:
+      targets: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: list bake targets
+        id: matrix
+        uses: docker/bake-action/subaction/matrix@v7
+        with:
+          workdir: ${{ inputs.workdir }}
+          files: ${{ inputs.files }}
+          fields: labels
+
+  build:
+    name: build (${{ matrix.target }}, ${{ matrix.arch }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJson(needs.prepare.outputs.targets).*.target }}
+        arch: [amd64, arm64]
+        # drop the architectures not asked for
+        exclude:
+          - arch: ${{ !inputs.amd64 && 'amd64' || '' }}
+          - arch: ${{ !inputs.arm64 && 'arm64' || '' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    # a newer run of the same target and arch cancels the older one
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.target }}-${{ matrix.arch }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: set up buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: log in to the registries
+        if: inputs.push
+        uses: docker/login-action@v4
+        with:
+          registry-auth: ${{ secrets.registry-auth }}
+
+      - name: build image
+        uses: docker/bake-action@v7
+        with:
+          source: ${{ inputs.workdir }}
+          files: ${{ inputs.files }}
+          targets: ${{ matrix.target }}
+          allow: ${{ inputs.allow }}
+          push: ${{ inputs.push }}
+
+  # runs only when every build succeeded
+  manifest:
+    name: manifest (${{ matrix.target }})
+    needs: [prepare, build]
+    if: inputs.push
+    strategy:
+      matrix:
+        include: ${{ fromJson(needs.prepare.outputs.targets) }}
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: log in to the registries
+        uses: docker/login-action@v4
+        with:
+          registry-auth: ${{ secrets.registry-auth }}
+
+      # this runner is amd64, so bake gives the target's tags as <tag>-amd64
+      - name: list the target's images
+        id: images
+        working-directory: ${{ inputs.workdir }}
+        env:
+          TARGET: ${{ matrix.target }}
+          FILES: ${{ inputs.files }}
+        run: |
+          bake_files=()
+          while read -r file; do
+            if [ -n "$file" ]; then
+              bake_files+=(-f "$file")
+            fi
+          done <<< "$FILES"
+
+          {
+            echo "images<<EOF"
+            docker buildx bake "${bake_files[@]}" --print "$TARGET" 2>/dev/null | jq -r '.target[].tags[] | sub("-amd64$"; "")'
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: create multi-arch manifest
+        uses: Muqtxdir/gh-ci/.github/actions/multi-arch-manifest@main
+        with:
+          images: ${{ steps.images.outputs.images }}
+          arches: ${{ inputs.amd64 && 'amd64' || '' }} ${{ inputs.arm64 && 'arm64' || '' }}
+          annotations: |
+            org.opencontainers.image.description=${{ matrix.labels['org.opencontainers.image.description'] }}
+            org.opencontainers.image.source=${{ matrix.labels['org.opencontainers.image.source'] }}
+            org.opencontainers.image.revision=${{ github.sha }}
