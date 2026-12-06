@@ -6,6 +6,7 @@ on:
     paths:
       - images/deb-ci/**
       - .github/workflows/deb-ci.yml
+      - .github/workflows/bake-docker-images.yml
       - .github/actions/multi-arch-manifest/**
   schedule:
     # every Sunday at midnight UTC
@@ -17,78 +18,14 @@ permissions:
   packages: write
 
 jobs:
-  prepare:
-    runs-on: ubuntu-26.04
-    outputs:
-      targets: ${{ steps.matrix.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: list bake targets
-        id: matrix
-        uses: docker/bake-action/subaction/matrix@v7
-        with:
-          workdir: images/deb-ci
-          fields: labels
-
-  build:
-    name: build (${{ matrix.target }}, ${{ matrix.arch }})
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        target: ${{ fromJson(needs.prepare.outputs.targets).*.target }}
-        arch: [amd64, arm64]
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: set up buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: log in to ghcr registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
+  image:
+    uses: ./.github/workflows/bake-docker-images.yml
+    with:
+      workdir: images/deb-ci
+      arm64: true
+      push: ${{ github.ref_name == 'main' }}
+    secrets:
+      registry-auth: |
+        - registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: build and push image
-        uses: docker/bake-action@v7
-        with:
-          source: images/deb-ci
-          targets: ${{ matrix.target }}
-          push: true
-
-  # runs only when every build succeeded
-  manifest:
-    name: manifest (${{ matrix.target }})
-    needs: [prepare, build]
-    strategy:
-      matrix:
-        include: ${{ fromJson(needs.prepare.outputs.targets) }}
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: log in to ghcr registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: create multi-arch manifest
-        uses: ./.github/actions/multi-arch-manifest
-        with:
-          images: ghcr.io/muqtxdir/gh-ci/${{ matrix.labels['org.opencontainers.image.title'] }}:${{ matrix.labels['org.opencontainers.image.version'] }}
-          annotations: |
-            org.opencontainers.image.description=${{ matrix.labels['org.opencontainers.image.description'] }}
-            org.opencontainers.image.source=https://github.com/Muqtxdir/gh-ci
-            org.opencontainers.image.revision=${{ github.sha }}
