@@ -16,9 +16,8 @@ on:
         type: string
         default: lts
     secrets:
-      quay-username:
-        required: true
-      quay-password:
+      registry-auth:
+        description: registries to log in to, as a list of registry, username and password
         required: true
       signing-key:
         required: true
@@ -58,19 +57,10 @@ jobs:
           merge-multiple: true
           path: out
 
-      - name: log in to ghcr registry
+      - name: log in to the registries
         uses: docker/login-action@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: log in to quay registry
-        uses: docker/login-action@v4
-        with:
-          registry: quay.io
-          username: ${{ secrets.quay-username }}
-          password: ${{ secrets.quay-password }}
+          registry-auth: ${{ secrets.registry-auth }}
 
       # one upload: amd64 (with the source) and arm64 together
       - name: merge the uploads
