@@ -5,6 +5,9 @@ inputs:
   images:
     description: images to combine, one per line
     required: true
+  arches:
+    description: architectures to combine, separated by spaces; each image has a <image>-<arch> build
+    default: amd64 arm64
   annotations:
     description: annotations to add, one per line
     default: ""
@@ -22,6 +25,7 @@ runs:
       shell: bash
       env:
         IMAGES: ${{ inputs.images }}
+        ARCHES: ${{ inputs.arches }}
         ANNOTATIONS: ${{ inputs.annotations }}
       run: |
         annotations=()
@@ -40,8 +44,12 @@ runs:
             continue
           fi
 
-          docker buildx imagetools create --tag "$image" "${annotations[@]}" \
-            "$image-amd64" "$image-arm64"
+          builds=()
+          for arch in $ARCHES; do
+            builds+=("$image-$arch")
+          done
+
+          docker buildx imagetools create --tag "$image" "${annotations[@]}" "${builds[@]}"
 
           digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
           echo "$image@$digest" >> "$GITHUB_OUTPUT"
