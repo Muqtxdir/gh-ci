@@ -9,7 +9,7 @@ on:
         type: string
         required: true
       files:
-        description: bake files in workdir to build together, one per line
+        description: bake files in workdir, one per line
         type: string
         default: docker-bake.hcl
       allow:
@@ -123,11 +123,9 @@ jobs:
           FILES: ${{ inputs.files }}
         run: |
           bake_files=()
-          while read -r file; do
-            if [ -n "$file" ]; then
-              bake_files+=(-f "$file")
-            fi
-          done <<< "$FILES"
+          for file in $FILES; do
+            bake_files+=(-f "$file")
+          done
 
           {
             echo "images<<EOF"
