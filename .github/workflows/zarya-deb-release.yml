@@ -44,7 +44,7 @@ jobs:
         env:
           SOURCE: ${{ steps.source.outputs.name }}
         run: |
-          version=$(grep '^Version:' out/*_amd64.changes | cut -d' ' -f2)
+          version=$(grep -h -m1 '^Version:' out/*.changes | head -1 | cut -d' ' -f2)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=zarya/$SOURCE/$(echo "$version" | tr ':~' '%_')" >> "$GITHUB_OUTPUT"
 

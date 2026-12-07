@@ -11,6 +11,14 @@ on:
         description: suite to build for
         type: string
         default: lts
+      amd64:
+        description: build on amd64
+        type: boolean
+        default: true
+      arm64:
+        description: build on arm64, off for packages that are only Architecture all
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -24,6 +32,9 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
+        exclude:
+          - arch: ${{ !inputs.amd64 && 'amd64' || '' }}
+          - arch: ${{ !inputs.arm64 && 'arm64' || '' }}
     container:
       image: ghcr.io/muqtxdir/gh-ci/deb-ci:${{ inputs.suite }}
       credentials:
@@ -66,11 +77,11 @@ jobs:
           apt-get update
           eatmydata mk-build-deps -ir -t "apt-get -y --no-install-recommends" build/source/debian/control
 
-      # amd64 also builds the source and the Architecture: all packages
+      # amd64, or arm64 when built alone, also builds the source and the Architecture: all packages
       - name: build
         working-directory: build/source
         env:
-          PARTS: ${{ matrix.arch == 'amd64' && '-F' || '-B' }}
+          PARTS: ${{ (matrix.arch == 'amd64' || !inputs.amd64) && '-F' || '-B' }}
         run: eatmydata dpkg-buildpackage -us -uc "$PARTS"
 
       - name: collect the upload
