@@ -1,0 +1,71 @@
+# reusable workflow to build an image from an apko config
+name: build apko image
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: apko config to build
+        type: string
+        required: true
+      images:
+        description: images to publish, with their tags, one per line
+        type: string
+        required: true
+      push:
+        description: push the image
+        type: boolean
+        default: false
+    secrets:
+      registry-auth:
+        description: registries to push to, as a list of registry, username and password, in that order
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: ${{ inputs.config }}
+    runs-on: ubuntu-26.04
+    # apko builds every architecture in the config itself, without emulation
+    container: ghcr.io/wolfi-dev/sdk:latest
+    defaults:
+      run:
+        # job containers default to sh
+        shell: bash
+    # a newer run of the same config cancels the older one
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.config }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: log in to the registries
+        if: inputs.push
+        env:
+          REGISTRY_AUTH: ${{ secrets.registry-auth }}
+        run: |
+          sed 's/^- //' <<< "$REGISTRY_AUTH" | while read -r key value; do
+            case $key in
+              registry:) registry=$value ;;
+              username:) username=$value ;;
+              password:) echo "$value" | apko login "$registry" --username "$username" --password-stdin ;;
+            esac
+          done
+
+      - name: build image
+        if: ${{ !inputs.push }}
+        run: apko build "$CONFIG" image:build image.tar
+        env:
+          CONFIG: ${{ inputs.config }}
+
+      - name: build and push image
+        if: inputs.push
+        run: apko publish "$CONFIG" $IMAGES
+        env:
+          CONFIG: ${{ inputs.config }}
+          IMAGES: ${{ inputs.images }}
